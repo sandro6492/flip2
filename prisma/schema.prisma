@@ -1,0 +1,527 @@
+// ─────────────────────────────────────────────────────────────
+// NovaFlip — Prisma schema (PostgreSQL)
+// ─────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────── Enums ───────────
+
+enum Role {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum GameType {
+  COINFLIP
+  JACKPOT
+  CASES
+  TOWERS
+  MINES
+  CRASH
+  WHEEL
+  DICE
+}
+
+enum BetStatus {
+  PENDING // active multi-step round (mines/towers/crash/jackpot entry)
+  COMPLETE
+  CANCELLED
+}
+
+enum TxType {
+  DEPOSIT
+  WITHDRAWAL
+  BET
+  WIN
+  REFUND
+  DAILY_REWARD
+  PROMO
+  ADMIN_ADJUST
+  CASE_OPEN
+  ITEM_SELL
+  ITEM_UPGRADE
+  AFFILIATE
+  MISSION_REWARD
+}
+
+enum Rarity {
+  COMMON
+  UNCOMMON
+  RARE
+  EPIC
+  LEGENDARY
+  MYTHIC
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum MissionType {
+  DAILY
+  WEEKLY
+}
+
+enum MissionMetric {
+  WAGER_COINS // total coins wagered
+  PLAY_GAMES // games played
+  WIN_GAMES // games won
+  OPEN_CASES // cases opened
+  BIGGEST_WIN // single win size
+}
+
+// ─────────── Auth / Users ───────────
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  username      String   @unique
+  name          String?
+  hashedPassword String?
+  image         String?
+  role          Role     @default(USER)
+
+  // Wallet & progression (coins are whole units)
+  balance       Int      @default(0)
+  xp            Int      @default(0)
+  level         Int      @default(1)
+  totalWagered  Int      @default(0)
+  totalWon      Int      @default(0)
+  biggestWin    Int      @default(0)
+  gamesPlayed   Int      @default(0)
+  gamesWon      Int      @default(0)
+  casesOpened   Int      @default(0)
+
+  // Provably fair
+  serverSeed    String   @default("")
+  serverSeedHash String  @default("")
+  clientSeed    String   @default("")
+  nonce         Int      @default(0)
+
+  // Rewards / referrals
+  referralCode  String   @unique
+  referredById  String?
+  referredBy    User?     @relation("Referrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals     User[]    @relation("Referrals")
+  affiliateEarnings Int   @default(0)
+  lastDailyClaim DateTime?
+  dailyStreak   Int      @default(0)
+
+  // Roblox link
+  robloxId       String?
+  robloxUsername String?
+  robloxAvatar   String?
+  tradeUrl       String?
+  robloxLinkedAt DateTime?
+
+  // Moderation
+  banned     Boolean   @default(false)
+  banReason  String?
+  bannedAt   DateTime?
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  accounts              Account[]
+  sessions              Session[]
+  transactions          Transaction[]
+  bets                  Bet[]
+  inventory             InventoryItem[]
+  promoRedemptions      PromoRedemption[]
+  notifications         Notification[]
+  sentFriendRequests    FriendRequest[]      @relation("FriendSender")
+  receivedFriendRequests FriendRequest[]     @relation("FriendReceiver")
+  achievements          UserAchievement[]
+  missions              UserMission[]
+  chatMessages          ChatMessage[]
+  adminLogs             AdminLog[]           @relation("AdminActions")
+  withdrawRequests      WithdrawRequest[]
+  depositRequests       DepositRequest[]
+  jackpotEntries        JackpotEntry[]
+  jackpotsWon           JackpotRound[]       @relation("JackpotWinner")
+
+  @@index([balance])
+  @@index([xp])
+  @@index([createdAt])
+}
+
+// Auth.js adapter models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expires   DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─────────── Economy ───────────
+
+model Transaction {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type         TxType
+  amount       Int // signed: negative = debit, positive = credit
+  balanceAfter Int
+  meta         Json?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+}
+
+model Bet {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game        GameType
+  status      BetStatus @default(COMPLETE)
+  amount      Int
+  payout      Int       @default(0)
+  multiplier  Float     @default(0)
+  outcome     Json? // game-specific result / in-progress state
+  serverSeedHash String
+  clientSeed  String
+  nonce       Int
+  createdAt   DateTime  @default(now())
+  settledAt   DateTime?
+
+  @@index([userId, createdAt])
+  @@index([game, createdAt])
+  @@index([status])
+}
+
+// ─────────── Items / Cases / Inventory ───────────
+
+model Item {
+  id        String  @id @default(cuid())
+  name      String
+  slug      String  @unique
+  rarity    Rarity
+  value     Int // coin value
+  emoji     String // original emoji-based artwork
+  color     String // hex accent used for glows
+  createdAt DateTime @default(now())
+
+  caseItems      CaseItem[]
+  inventoryItems InventoryItem[]
+
+  @@index([rarity, value])
+}
+
+model Case {
+  id        String  @id @default(cuid())
+  name      String
+  slug      String  @unique
+  price     Int
+  emoji     String
+  color     String
+  tagline   String?
+  isActive  Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  items CaseItem[]
+}
+
+model CaseItem {
+  caseId String
+  itemId String
+  chance Float // probability 0..1 (all items in a case sum to 1)
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@id([caseId, itemId])
+}
+
+model InventoryItem {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  source    String   @default("case") // case | upgrade | admin
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([itemId])
+}
+
+// ─────────── Promos / Rewards ───────────
+
+model PromoCode {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  reward    Int
+  maxUses   Int       @default(1000)
+  uses      Int       @default(0)
+  minLevel  Int       @default(1)
+  active    Boolean   @default(true)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+
+  redemptions PromoRedemption[]
+}
+
+model PromoRedemption {
+  id     String @id @default(cuid())
+  userId String
+  codeId String
+  user   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code   PromoCode @relation(fields: [codeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, codeId])
+}
+
+model WithdrawRequest {
+  id          String        @id @default(cuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status      RequestStatus @default(PENDING)
+  value       Int
+  items       Json // snapshot of inventory items being withdrawn
+  tradeUrl    String
+  note        String?
+  processedBy String?
+  processedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model DepositRequest {
+  id          String        @id @default(cuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status      RequestStatus @default(PENDING)
+  value       Int
+  description String // what the user is depositing (e.g. limited items)
+  processedBy String?
+  processedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+// ─────────── Social ───────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   @default("system") // system | win | promo | friend | admin
+  title     String
+  body      String?
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read, createdAt])
+}
+
+model FriendRequest {
+  id         String       @id @default(cuid())
+  senderId   String
+  receiverId String
+  status     FriendStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  sender   User @relation("FriendSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("FriendReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String   @db.VarChar(280)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ─────────── Progression ───────────
+
+model Achievement {
+  id        String @id @default(cuid())
+  key       String @unique
+  name      String
+  description String
+  icon      String // emoji
+  metric    MissionMetric
+  threshold Int
+  xpReward  Int    @default(50)
+  coinReward Int   @default(0)
+
+  users UserAchievement[]
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+}
+
+model Mission {
+  id       String       @id @default(cuid())
+  key      String
+  name     String
+  description String
+  type     MissionType
+  metric   MissionMetric
+  goal     Int
+  reward   Int // coins
+  xpReward Int          @default(25)
+  active   Boolean      @default(true)
+
+  users UserMission[]
+
+  @@unique([key, type])
+}
+
+model UserMission {
+  id        String  @id @default(cuid())
+  userId    String
+  missionId String
+  resetKey  String // e.g. "2026-07-24" or "2026-W30"
+  progress  Int     @default(0)
+  completed Boolean @default(false)
+  claimed   Boolean @default(false)
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mission Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, missionId, resetKey])
+}
+
+// ─────────── Admin / Config ───────────
+
+model AdminLog {
+  id       String   @id @default(cuid())
+  adminId  String
+  admin    User     @relation("AdminActions", fields: [adminId], references: [id], onDelete: Cascade)
+  action   String
+  target   String?
+  meta     Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model GameConfig {
+  id        String   @id @default(cuid())
+  game      GameType @unique
+  enabled   Boolean  @default(true)
+  minBet    Int      @default(1)
+  maxBet    Int      @default(100000)
+  updatedAt DateTime @updatedAt
+}
+
+// ─────────── Multiplayer round records ───────────
+
+model JackpotRound {
+  id         String   @id @default(cuid())
+  status     String   @default("OPEN") // OPEN | ROLLING | COMPLETE
+  pot        Int      @default(0)
+  winnerId   String?
+  winner     User?    @relation("JackpotWinner", fields: [winnerId], references: [id], onDelete: SetNull)
+  winningTicket Float?
+  serverSeed String
+  serverSeedHash String
+  createdAt  DateTime @default(now())
+  finishedAt DateTime?
+
+  entries JackpotEntry[]
+}
+
+model JackpotEntry {
+  id      String @id @default(cuid())
+  roundId String
+  userId  String
+  amount  Int
+  tickets Float // share of pot 0..1 boundary start
+
+  round JackpotRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([roundId])
+}
+
+model CrashRound {
+  id             String   @id @default(cuid())
+  crashPoint     Float
+  serverSeed     String
+  serverSeedHash String
+  createdAt      DateTime @default(now())
+}
