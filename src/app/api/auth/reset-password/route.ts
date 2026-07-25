@@ -18,7 +18,7 @@ export const POST = route(async (req) => {
   await prisma.$transaction([
     prisma.user.update({
       where: { id: record.userId },
-      data: { hashedPassword: await bcrypt.hash(password, 12) },
+      data: { password: await bcrypt.hash(password, 10) },
     }),
     prisma.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
   ]);

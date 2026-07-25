@@ -8,6 +8,13 @@ import authConfig from "./auth.config";
 import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validations";
 
+class CredentialsSignin extends Error {
+  constructor(message: string, public code: "suspended" | "unavailable" | "invalid") {
+    super(message);
+    this.name = "CredentialsSignin";
+  }
+}
+
 /**
  * Full Auth.js (NextAuth v5) configuration.
  * JWT sessions; credentials with bcrypt; OAuth providers are enabled
@@ -22,25 +29,50 @@ const providers: NextAuthConfig["providers"] = [
     },
     async authorize(credentials) {
       const parsed = loginSchema.safeParse(credentials);
-      if (!parsed.success) return null;
+      if (!parsed.success) {
+        console.warn("[auth] invalid credentials payload", parsed.error.flatten());
+        return null;
+      }
 
-      const user = await prisma.user.findUnique({
-        where: { email: parsed.data.email.toLowerCase() },
-      });
-      if (!user?.hashedPassword) return null;
+      try {
+        const user = await prisma.user.findUnique({
+          where: { email: parsed.data.email.toLowerCase() },
+        });
 
-      const valid = await bcrypt.compare(parsed.data.password, user.hashedPassword);
-      if (!valid) return null;
-      if (user.banned) throw new Error("BANNED");
+        if (!user) {
+          console.info("[auth] login failed: user not found", parsed.data.email.toLowerCase());
+          return null;
+        }
 
-      return {
-        id: user.id,
-        email: user.email,
-        name: user.username,
-        image: user.image,
-        role: user.role,
-        username: user.username,
-      } as any;
+        if (user.banned) {
+          console.warn("[auth] login blocked for banned user", user.id);
+          throw new CredentialsSignin("account suspended", "suspended");
+        }
+
+        if (!user.password) {
+          console.info("[auth] login failed: oauth-only account", user.id);
+          return null;
+        }
+
+        const valid = await bcrypt.compare(parsed.data.password, user.password);
+        if (!valid) {
+          console.info("[auth] login failed: invalid password", user.id);
+          return null;
+        }
+
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.username,
+          image: user.image,
+          role: user.role,
+          username: user.username,
+        } as any;
+      } catch (error) {
+        if (error instanceof CredentialsSignin) throw error;
+        console.error("[auth] credentials authorize failed", error);
+        throw new CredentialsSignin("auth unavailable", "unavailable");
+      }
     },
   }),
 ];
