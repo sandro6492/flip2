@@ -9,14 +9,14 @@ export const POST = route(async (req) => {
   const { currentPassword, newPassword } = await parseBody(req, changePasswordSchema);
 
   const user = await prisma.user.findUnique({ where: { id: session.id } });
-  if (!user?.hashedPassword) throw new ApiError(400, "This account uses social sign-in");
+  if (!user?.password) throw new ApiError(400, "This account uses social sign-in");
 
-  const valid = await bcrypt.compare(currentPassword, user.hashedPassword);
+  const valid = await bcrypt.compare(currentPassword, user.password);
   if (!valid) throw new ApiError(400, "Current password is incorrect");
 
   await prisma.user.update({
     where: { id: session.id },
-    data: { hashedPassword: await bcrypt.hash(newPassword, 12) },
+    data: { password: await bcrypt.hash(newPassword, 10) },
   });
   await prisma.notification.create({
     data: { userId: session.id, type: "system", title: "Password changed", body: "If this wasn't you, contact support immediately." },

@@ -94,7 +94,8 @@ model User {
   email         String   @unique
   username      String   @unique
   name          String?
-  hashedPassword String?
+  /// bcrypt hash for email/password accounts; nullable for OAuth-only accounts.
+  password      String?
   image         String?
   role          Role     @default(USER)
 

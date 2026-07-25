@@ -7,30 +7,30 @@ import { MAX_BET, MIN_BET, MINES_MAX_COUNT, CHAT_MAX_LENGTH } from "./constants"
 
 export const usernameSchema = z
   .string()
-  .min(3, "Username must be at least 3 characters")
-  .max(16, "Username must be under 16 characters")
-  .regex(/^[a-zA-Z0-9_]+$/, "Letters, numbers and underscores only");
+  .min(3, "Der Benutzername muss mindestens 3 Zeichen lang sein.")
+  .max(16, "Der Benutzername darf maximal 16 Zeichen lang sein.")
+  .regex(/^[a-zA-Z0-9_]+$/, "Nur Buchstaben, Zahlen und Unterstriche sind erlaubt.");
 
 export const passwordSchema = z
   .string()
-  .min(8, "Password must be at least 8 characters")
-  .max(72, "Password too long") // bcrypt 72-byte limit
-  .regex(/[a-zA-Z]/, "Include at least one letter")
-  .regex(/[0-9]/, "Include at least one number");
+  .min(8, "Das Passwort muss mindestens 8 Zeichen lang sein.")
+  .max(72, "Das Passwort ist zu lang.") // bcrypt 72-byte limit
+  .regex(/[a-zA-Z]/, "Das Passwort muss mindestens einen Buchstaben enthalten.")
+  .regex(/[0-9]/, "Das Passwort muss mindestens eine Zahl enthalten.");
 
 export const registerSchema = z.object({
-  email: z.string().email("Enter a valid email"),
+  email: z.string().email("Bitte gib eine gültige E-Mail-Adresse ein."),
   username: usernameSchema,
   password: passwordSchema,
   ref: z.string().max(24).optional(),
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1, "Password is required"),
+  email: z.string().email("Bitte gib eine gültige E-Mail-Adresse ein."),
+  password: z.string().min(1, "Bitte gib ein Passwort ein."),
 });
 
-export const forgotSchema = z.object({ email: z.string().email() });
+export const forgotSchema = z.object({ email: z.string().email("Bitte gib eine gültige E-Mail-Adresse ein.") });
 
 export const resetSchema = z.object({
   token: z.string().min(10),
